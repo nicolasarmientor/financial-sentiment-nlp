@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Financial Sentiment Analyzer</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+</head>
+<body>
+  <form id="sentimentForm">
+    <h1>Financial Sentiment & Stock Correlation</h1>
+
+    <div>
+      <label for="headline">Financial Headline</label>
+      <input
+        type="text"
+        id="headline"
+        name="headline"
+        placeholder="Enter a financial news headline"
+        required
+      />
+    </div>
+
+    <div class="form-row">
+      <div>
+        <label for="ticker">Stock Ticker</label>
+        <input
+          type="text"
+          id="ticker"
+          name="ticker"
+          placeholder="e.g., TSLA, AAPL"
+          required
+        />
+      </div>
+    </div>
+
+    <!-- BUTTONS -->
+    <div class="button-row">
+      <button type="submit" id="analyzeBtn">Analyze</button>
+      <button type="button" id="clearBtn" class="clear-btn">Clear</button>
+    </div>
+
+    <!-- RESULTS SECTION -->
+    <div id="results" style="display:none; margin-top:25px;">
+      <div class="results-boxes">
+        <div id="sentimentBox" class="result-box neutral">
+          <p class="box-label">Sentiment</p>
+          <p class="box-value" id="sentimentValue">Neutral</p>
+        </div>
+
+        <div id="confidenceBox" class="result-box">
+          <p class="box-label">Confidence</p>
+          <p class="box-value" id="confidence">--%</p>
+        </div>
+
+        <div id="returnBox" class="result-box">
+          <p class="box-label">Recent Return (30 Days)</p>
+          <p class="box-value" id="return">--%</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- CHART -->
+    <div id="chartContainer" style="display:none; margin-top:25px;"></div>
+  </form>
+
+  <script>
+    const form = document.getElementById("sentimentForm");
+    const clearBtn = document.getElementById("clearBtn");
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const headline = document.getElementById("headline").value.trim();
+      const ticker = document.getElementById("ticker").value.trim();
+      const resultsDiv = document.getElementById("results");
+      const chartDiv = document.getElementById("chartContainer");
+
+      if (!headline || !ticker) return;
+
+      try {
+        // Sentiment analysis
+        const sentimentRes = await fetch("/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ headline }),
+        });
+        const sentimentData = await sentimentRes.json();
+
+        // Stock correlation
+        const correlateRes = await fetch(`/correlate/${ticker}`);
+        const correlateData = await correlateRes.json();
+
+        // Update sentiment box
+        const sentiment = sentimentData.sentiment.toLowerCase();
+        const sentimentBox = document.getElementById("sentimentBox");
+        const sentimentValue = document.getElementById("sentimentValue");
+        sentimentValue.innerText =
+          sentiment.charAt(0).toUpperCase() + sentiment.slice(1);
+
+        sentimentBox.classList.remove("positive", "negative", "neutral");
+        sentimentBox.classList.add(sentiment);
+
+        // Confidence and Return
+        document.getElementById("confidence").innerText =
+          (sentimentData.confidence * 100).toFixed(1) + "%";
+        document.getElementById("return").innerText =
+          correlateData.recent_return !== null &&
+          correlateData.recent_return !== undefined
+            ? (correlateData.recent_return * 100).toFixed(2) + "%"
+            : "N/A";
+
+        resultsDiv.style.display = "block";
+
+        // Chart data
+        const chartResponse = await fetch(`/chart/${ticker}`);
+        const chartData = await chartResponse.json();
+
+        if (chartData.error) {
+          chartDiv.innerHTML = `<p style="color:white;text-align:center;">${chartData.error}</p>`;
+          chartDiv.style.display = "block";
+          return;
+        }
+
+        // Chart visuals
+        const first = chartData.prices[0];
+        const last = chartData.prices[chartData.prices.length - 1];
+        const color = last > first ? "#22c55e" : "#ef4444";
+
+        const minPrice = Math.min(...chartData.prices);
+        const maxPrice = Math.max(...chartData.prices);
+        const padding = (maxPrice - minPrice) * 0.05;
+        const yMin = minPrice - padding;
+        const yMax = maxPrice + padding;
+
+        const trace = {
+          x: chartData.dates,
+          y: chartData.prices,
+          type: "scatter",
+          mode: "lines",
+          line: { color: color, width: 3 },
+          fill: "tozeroy",
+          fillcolor:
+            last > first ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)",
+          name: chartData.ticker,
+        };
+
+        const layout = {
+          template: "plotly_dark",
+          paper_bgcolor: "#0b1020",
+          plot_bgcolor: "#0f162f",
+          font: { color: "#eaf0ff", family: "Segoe UI, sans-serif" },
+          margin: { l: 50, r: 30, t: 60, b: 40 },
+          hovermode: "x unified",
+          title: {
+            text: `${chartData.ticker} — Last 30 Days`,
+            font: { size: 16, color: color },
+            x: 0.5,
+            xanchor: "center",
+          },
+          xaxis: { showgrid: false },
+          yaxis: {
+            gridcolor: "#1e263f",
+            title: "Price (USD)",
+            range: [yMin, yMax],
+          },
+        };
+
+        Plotly.newPlot(chartDiv, [trace], layout, {
+          responsive: true,
+          displayModeBar: false,
+        });
+
+        chartDiv.style.display = "flex";
+        chartDiv.style.justifyContent = "center";
+        chartDiv.style.alignItems = "center";
+        chartDiv.scrollIntoView({ behavior: "smooth" });
+      } catch (err) {
+        alert("Error connecting to API: " + err);
+      }
+    });
+
+    // Clear button functionality
+    clearBtn.addEventListener("click", () => {
+      document.getElementById("headline").value = "";
+      document.getElementById("ticker").value = "";
+      document.getElementById("results").style.display = "none";
+      document.getElementById("chartContainer").style.display = "none";
+      document.getElementById("chartContainer").innerHTML = "";
+    });
+  </script>
+</body>
+</html>
